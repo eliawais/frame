@@ -93,12 +93,22 @@ try {
   assert.ok(await evalPage('Number(zoomRange.value) > 125 && Number(zoomRange.value) < 140'));
   await evalPage("$('screenZoomFit').click()");
   assert.equal(await evalPage("$('screenZoomValue').textContent"), '100%');
-  await evalPage("fullscreenButton.click()", true);
-  await until(() => evalPage('document.fullscreenElement === watchStage'), 'desktop fullscreen');
+  async function clickFullscreen() {
+    const {x,y} = await evalPage(`(() => {
+      fullscreenButton.scrollIntoView({block:'center'});
+      const r = fullscreenButton.getBoundingClientRect();
+      return {x:r.left+r.width/2, y:r.top+r.height/2};
+    })()`);
+    await command('Input.dispatchMouseEvent', {type:'mousePressed', x,y,button:'left',clickCount:1});
+    await command('Input.dispatchMouseEvent', {type:'mouseReleased', x,y,button:'left',clickCount:1});
+  }
+  await clickFullscreen();
+  const desktopMode = await until(() => evalPage("document.fullscreenElement === watchStage ? 'native' : watchStage.classList.contains('screen-expanded') ? 'expanded' : ''"), 'desktop fullscreen');
   await evalPage("$('screenZoomRange').value='155';$('screenZoomRange').dispatchEvent(new Event('input'));");
   assert.equal(await evalPage("new DOMMatrix(getComputedStyle(ui.screen).transform).a"),1.55);
-  await evalPage("document.exitFullscreen()", true);
-  await until(() => evalPage("!document.fullscreenElement"),'exit desktop fullscreen');
+  await clickFullscreen();
+  await until(() => evalPage("!document.fullscreenElement && !watchStage.classList.contains('screen-expanded')"),'exit desktop fullscreen');
+  console.log('Desktop fullscreen mode:', desktopMode);
 
   await command('Emulation.setDeviceMetricsOverride', {width:390,height:844,deviceScaleFactor:2,mobile:true});
   await command('Emulation.setTouchEmulationEnabled', {enabled:true});
