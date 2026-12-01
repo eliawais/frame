@@ -25,3 +25,55 @@
 .seek-controls output {font-variant-numeric:tabular-nums}
 #micMeter {display:inline-flex;align-items:center;gap:4px;color:var(--muted);font-size:11px}
 #micLevel {width:52px}
+
+.stage #screenVideo { transform: scale(var(--screen-zoom, 1)); }
+.screen-zoom {
+  bottom: max(8px, env(safe-area-inset-bottom));
+  position: absolute;
+  right: calc(max(8px, env(safe-area-inset-right)) + 57px);
+  z-index: 3;
+}
+.screen-zoom button,
+.stage:has(.screen-zoom:not([hidden])) #fullscreen {
+  min-height: 44px;
+  min-width: 44px;
+  background: #232720f2;
+  color: #f4f5ef;
+  border-color: #555e50;
+}
+.stage:has(.screen-zoom:not([hidden])) #fullscreen {
+  bottom: max(8px, env(safe-area-inset-bottom));
+  right: max(8px, env(safe-area-inset-right));
+}
+.screen-zoom-panel {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 7px);
+  width: min(230px, calc(100vw - 104px));
+  padding: 9px;
+  border: 1px solid #555e50;
+  border-radius: 12px;
+  background: #181b16f5;
+  color: #f4f5ef;
+  color-scheme: dark;
+}
+.screen-zoom-label,
+.screen-zoom-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.screen-zoom-label { font-size: 13px; }
+.screen-zoom-label output { font-variant-numeric: tabular-nums; }
+.screen-zoom-panel input[type=range] { display: block; width: 100%; margin: 0; height: 34px; accent-color: #c8ef61; }
+.screen-zoom-actions button { flex: 1; min-height: 38px; padding: 6px; }
+.stage:fullscreen { aspect-ratio: auto; }
+.stage.screen-expanded {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  width: 100%;
+  height: 100%;
+  height: 100dvh;
+  max-height: none;
+  aspect-ratio: auto;
+  border: 0;
+  border-radius: 0;
+}
+body:has(.stage.screen-expanded) { overflow: hidden; }

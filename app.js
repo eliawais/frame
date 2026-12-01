@@ -1242,7 +1242,92 @@ async function share(preferTab = false) {
   }
 }
 function stopShare(notify=true){stopAndroidCapture();const s=localScreen;localScreen=null;const wasLocal=localPlayback||pendingLocal;localPlayback=false;pendingLocal=false;localSeekId='';if(s)s.getTracks().forEach(t=>{t.onended=null;t.stop();});if(wasLocal){const v=$('localMovie');v.pause();v.removeAttribute('src');v.load();if(localURL){URL.revokeObjectURL(localURL);localURL='';}$('localLabel').textContent='Local video';$('localLabel').setAttribute('aria-pressed','false');}republish('screen');setScreenShareControls(false);if(notify&&s)toHost({type:'share',on:false});renderStage();}$('share').onclick=()=>share();$('emptyShare').onclick=()=>share();
-function renderStage(){const ownLocal=(localPlayback||pendingLocal)&&(!activeScreen||activeScreen===me);const s=currentScreenStream();const sharing=!!activeScreen||ownLocal;const browsing=!sharing&&!!browserState;const youtube=!sharing&&!browsing&&isYouTubeMovie();$('browserStage').hidden=!browsing;updateYouTubeStage(youtube);$('localMovie').hidden=!ownLocal;ui.screen.hidden=ownLocal||!sharing||!s;ui.movie.hidden=sharing||browsing||!movieState||youtube;$('empty').hidden=ownLocal||browsing||(sharing&&!!s)||(!sharing&&!!movieState);const displayStream=ownLocal?null:s||null;if(ui.screen.srcObject!==displayStream){autoplayBlocked=false;ui.screen.srcObject=displayStream;ui.screen.muted=activeScreen===me;if(displayStream){ui.screen.playsInline=true;ui.screen.autoplay=true;play(ui.screen);}}if(sharing&&!s&&!ownLocal){$('empty').querySelector('h2').textContent='Connecting to shared screen…';}else $('empty').querySelector('h2').textContent='Make it movie night.';if((sharing||browsing)&&!ui.movie.paused)ui.movie.pause();refreshAccess();updateMediaOverlay();}
+const watchStage = $('stage');
+const fullscreenButton = $('fullscreen');
+const screenZoom = $('screenZoom');
+const zoomToggle = $('screenZoomToggle');
+const zoomPanel = $('screenZoomPanel');
+const zoomRange = $('screenZoomRange');
+const zoomFill = $('screenZoomFill');
+const zoomValue = $('screenZoomValue');
+let zoomSharer = '';
+let manualZoom = 100;
+let fillScreen = false;
+
+function setZoomPanel(open) {
+  zoomPanel.hidden = !open;
+  zoomToggle.setAttribute('aria-expanded', String(open));
+  if (!open && zoomPanel.contains(document.activeElement) && !screenZoom.hidden) zoomToggle.focus();
+}
+
+function updateScreenZoom() {
+  const sharer = activeShareKind === 'screen' && activeScreen !== me ? activeScreen : '';
+  if (sharer !== zoomSharer) {
+    zoomSharer = sharer;
+    manualZoom = 100;
+    fillScreen = false;
+    setZoomPanel(false);
+    if (watchStage.classList.contains('screen-expanded')) setExpandedScreen(false);
+  }
+  const visible = !!sharer && !ui.screen.hidden;
+  screenZoom.hidden = !visible;
+  if (!visible) {
+    setZoomPanel(false);
+    ui.screen.style.removeProperty('--screen-zoom');
+    return;
+  }
+
+  const {videoWidth, videoHeight, clientWidth, clientHeight} = ui.screen;
+  const sourceRatio = videoWidth / videoHeight;
+  const stageRatio = clientWidth / clientHeight;
+  const cover = 100 * Math.max(sourceRatio / stageRatio, stageRatio / sourceRatio);
+  const fillZoom = Number.isFinite(cover) ? Math.ceil(cover) : 100;
+  zoomFill.disabled = !Number.isFinite(cover);
+  const zoom = fillScreen ? fillZoom : manualZoom;
+  zoomRange.max = String(Math.max(400, fillZoom, zoom));
+  zoomRange.value = String(zoom);
+  zoomRange.setAttribute('aria-valuetext', zoom + '%');
+  zoomValue.textContent = zoom + '%';
+  ui.screen.style.setProperty('--screen-zoom', String(zoom / 100));
+}
+
+function setExpandedScreen(expanded) {
+  watchStage.classList.toggle('screen-expanded', expanded);
+  fullscreenButton.setAttribute('aria-label', expanded ? 'Exit fullscreen' : 'Fullscreen');
+  fullscreenButton.title = expanded ? 'Exit fullscreen' : 'Fullscreen';
+}
+
+zoomToggle.onclick = () => setZoomPanel(zoomPanel.hidden);
+zoomRange.oninput = () => {
+  fillScreen = false;
+  manualZoom = Number(zoomRange.value);
+  updateScreenZoom();
+};
+$('screenZoomFit').onclick = () => {
+  fillScreen = false;
+  manualZoom = 100;
+  updateScreenZoom();
+};
+zoomFill.onclick = () => {
+  fillScreen = true;
+  updateScreenZoom();
+};
+ui.screen.addEventListener('loadedmetadata', updateScreenZoom);
+ui.screen.addEventListener('resize', updateScreenZoom);
+new ResizeObserver(updateScreenZoom).observe(watchStage);
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape') return;
+  if (!zoomPanel.hidden) setZoomPanel(false);
+  else if (watchStage.classList.contains('screen-expanded')) setExpandedScreen(false);
+});
+document.addEventListener('fullscreenchange', () => {
+  const expanded = document.fullscreenElement === watchStage;
+  fullscreenButton.setAttribute('aria-label', expanded ? 'Exit fullscreen' : 'Fullscreen');
+  fullscreenButton.title = expanded ? 'Exit fullscreen' : 'Fullscreen';
+  updateScreenZoom();
+});
+
+function renderStage(){const ownLocal=(localPlayback||pendingLocal)&&(!activeScreen||activeScreen===me);const s=currentScreenStream();const sharing=!!activeScreen||ownLocal;const browsing=!sharing&&!!browserState;const youtube=!sharing&&!browsing&&isYouTubeMovie();$('browserStage').hidden=!browsing;updateYouTubeStage(youtube);$('localMovie').hidden=!ownLocal;ui.screen.hidden=ownLocal||!sharing||!s;ui.movie.hidden=sharing||browsing||!movieState||youtube;$('empty').hidden=ownLocal||browsing||(sharing&&!!s)||(!sharing&&!!movieState);const displayStream=ownLocal?null:s||null;if(ui.screen.srcObject!==displayStream){autoplayBlocked=false;ui.screen.srcObject=displayStream;ui.screen.muted=activeScreen===me;if(displayStream){ui.screen.playsInline=true;ui.screen.autoplay=true;play(ui.screen);}}if(sharing&&!s&&!ownLocal){$('empty').querySelector('h2').textContent='Connecting to shared screen…';}else $('empty').querySelector('h2').textContent='Make it movie night.';if((sharing||browsing)&&!ui.movie.paused)ui.movie.pause();refreshAccess();updateMediaOverlay();updateScreenZoom();}
 
 function chooseLocal(){if(!joined)return;if(localPlayback||pendingLocal){stopShare();return;}if(localScreen||activeScreen){toast('Stop the current share first.');return;}$('localFile').click();}
 $('localLabel').onclick=chooseLocal;$('emptyLocal').onclick=chooseLocal;
@@ -1695,7 +1780,33 @@ $('movieVolume').oninput = () => {
   ui.movie.volume = ui.screen.volume = $('localMovie').volume = volume;
   if (youtubeSession?.ready) youtubeSession.player.setVolume(volume * 100);
 };
-$('fullscreen').onclick=()=>{if(document.fullscreenElement)document.exitFullscreen?.();else if($('stage').requestFullscreen)$('stage').requestFullscreen().catch(()=>toast('Fullscreen unavailable'));else if(!$('localMovie').hidden)$('localMovie').webkitEnterFullscreen?.();else if(!ui.movie.hidden)ui.movie.webkitEnterFullscreen?.();else if(!ui.screen.hidden)ui.screen.webkitEnterFullscreen?.();};
+fullscreenButton.onclick = async () => {
+  if (watchStage.classList.contains('screen-expanded')) {
+    setExpandedScreen(false);
+    return;
+  }
+  if (document.fullscreenElement) {
+    await document.exitFullscreen?.();
+    return;
+  }
+  if (watchStage.requestFullscreen && !(window.ErevAndroid && !screenZoom.hidden)) {
+    try {
+      await watchStage.requestFullscreen();
+      return;
+    } catch {
+      if (screenZoom.hidden) { toast('Fullscreen unavailable'); return; }
+    }
+  }
+  if (!screenZoom.hidden) {
+    setExpandedScreen(true);
+  } else if (!$('localMovie').hidden) {
+    $('localMovie').webkitEnterFullscreen?.();
+  } else if (!ui.movie.hidden) {
+    ui.movie.webkitEnterFullscreen?.();
+  } else if (!ui.screen.hidden) {
+    ui.screen.webkitEnterFullscreen?.();
+  }
+};
 $('leave').onclick=()=>{leaving=true;releaseRoomAccess();stopShare(false);localAV.getTracks().forEach(t=>t.stop());updateMicMonitor();clearInterval(networkWatch);stopVoiceCapture();clearVoicePlayback();peer?.destroy();location.href=new URL('./',location.href).href;};window.addEventListener('pagehide',()=>{leaving=true;stopAndroidCapture();releaseRoomAccess();clearInterval(micMonitorTimer);stopVoiceCapture();clearVoicePlayback();if(voiceContext?.state!=='closed')voiceContext?.close().catch(()=>{});localScreen?.getTracks().forEach(t=>t.stop());localAV.getTracks().forEach(t=>t.stop());peer?.destroy();});document.addEventListener('pointerdown',()=>{for(const v of document.querySelectorAll('video'))if(v.srcObject&&v.paused)play(v);});let installPrompt=null;const installButton=$('install'),installHelp=$('installHelp');const standalone=()=>matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;async function installErev(){if(standalone()){toast('Erev is already installed.');return;}if(!installPrompt){toast(/Android/i.test(navigator.userAgent)?'Chrome menu ⋮ → Install app or Add to Home screen.':'Use Chrome or Edge browser menu to install Erev.');return;}try{const p=installPrompt;installPrompt=null;await p.prompt();const result=await p.userChoice;if(result.outcome==='accepted')installButton.hidden=true;}catch{toast('Use the browser menu to install Erev.');}}window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e;installButton.hidden=false;});window.addEventListener('appinstalled',()=>{installButton.hidden=true;installHelp.hidden=true;installPrompt=null;});installButton.onclick=installErev;installHelp.onclick=installErev;installButton.hidden=standalone();installHelp.hidden=standalone();if('serviceWorker'in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).catch(()=>{});
 
 fetch('./api/me?roomClient=2').then(response=>response.ok?response.json():null).then(account=>{if(account&&!$('nickname').value)$('nickname').value=account.name.slice(0,28);}).catch(()=>{});
