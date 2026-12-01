@@ -20,7 +20,7 @@ const server = createServer(async (req, res) => {
 });
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(check, label) {
-  for (let retry = 0; retry < 60; retry++) {
+  for (let retry = 0; retry < 100; retry++) {
     try { const value = await check(); if (value) return value; } catch (error) {
       if (error.noRetry) throw error;
     }
@@ -32,7 +32,7 @@ async function until(check, label) {
 const profile = await mkdtemp(join(tmpdir(), 'erev-zoom-'));
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const browser = spawn(process.env.CHROME_BIN || 'google-chrome', [
-  '--headless=new', '--remote-debugging-port=0', '--user-data-dir=' + profile,
+  '--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--remote-debugging-port=0', '--user-data-dir=' + profile,
   '--no-first-run', '--disable-background-networking', '--autoplay-policy=no-user-gesture-required', 'about:blank',
 ], {stdio:['ignore','ignore','inherit'], windowsHide:true});
 await new Promise((resolve, reject) => {browser.once('spawn', resolve); browser.once('error', reject);});
