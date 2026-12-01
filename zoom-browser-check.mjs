@@ -32,13 +32,14 @@ async function until(check, label) {
 const profile = await mkdtemp(join(tmpdir(), 'erev-zoom-'));
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const browser = spawn(process.env.CHROME_BIN || 'google-chrome', [
-  '--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--remote-debugging-port=0', '--user-data-dir=' + profile,
-  '--no-first-run', '--disable-background-networking', '--autoplay-policy=no-user-gesture-required', 'about:blank',
+  '--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--remote-debugging-port=9222', '--user-data-dir=' + profile,
+  '--no-first-run', '--disable-background-networking', '--disable-crashpad-for-testing', '--autoplay-policy=no-user-gesture-required', 'about:blank',
 ], {stdio:['ignore','ignore','inherit'], windowsHide:true});
 await new Promise((resolve, reject) => {browser.once('spawn', resolve); browser.once('error', reject);});
+browser.on('exit', (code, signal) => console.log('Chrome exited', code, signal));
 let ws;
 try {
-  const port = (await until(() => readFile(join(profile, 'DevToolsActivePort'), 'utf8'), 'Chrome')).split(/\r?\n/)[0];
+  const port = 9222;
   const tab = await until(async () => {
     const tabs = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json();
     return tabs.find(tab => tab.type === 'page');
