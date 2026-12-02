@@ -27,23 +27,30 @@
 #micLevel {width:52px}
 
 .stage #screenVideo { transform: scale(var(--screen-zoom, 1)); }
-.screen-zoom {
-  bottom: max(8px, env(safe-area-inset-bottom));
+.stage-controls {
   position: absolute;
-  right: calc(max(8px, env(safe-area-inset-right)) + 57px);
+  right: max(8px, env(safe-area-inset-right));
+  bottom: max(8px, env(safe-area-inset-bottom));
   z-index: 3;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
 }
-.screen-zoom button,
-.stage:has(.screen-zoom:not([hidden])) #fullscreen {
+.stage-controls:not(:has(#stageMute:not([hidden]), .screen-zoom:not([hidden]))),
+.stage:has(#localMovie:not([hidden])) .stage-controls { bottom: 49px; }
+.stage:has(.youtube-stage:not([hidden])) .stage-controls {
+  top: max(8px, env(safe-area-inset-top));
+  bottom: auto;
+}
+.stage-controls #fullscreen { position: static; }
+.screen-zoom { position: relative; }
+.stage-controls button {
   min-height: 44px;
   min-width: 44px;
   background: #232720f2;
   color: #f4f5ef;
   border-color: #555e50;
-}
-.stage:has(.screen-zoom:not([hidden])) #fullscreen {
-  bottom: max(8px, env(safe-area-inset-bottom));
-  right: max(8px, env(safe-area-inset-right));
 }
 .screen-zoom-panel {
   position: absolute;
