@@ -5,7 +5,7 @@ let voiceMode=false,voiceContext=null,voiceInput=null,voiceProcessor=null,voiceS
 const voiceRate = new Map(), voiceLast = new Map(), voiceRequestAt = new Map();
 const voiceMissingSince = new Map(), voiceBackup = new Set(), voiceWarmUntil = new Map();
 const voiceSubscribers = new Map(), voiceCaptureRequested = new Set();
-let voiceSending = false, voicePreferBackup = false;const retryAttempts=new Map(), retryTimers=new Map(), lastMediaRequest=new Map();let networkWatch=null, screenRequestAt=0, autoplayBlocked=false, screenWaitAt=0;
+let voiceSending = false, voicePreferBackup = false, callMuted = false;const retryAttempts=new Map(), retryTimers=new Map(), lastMediaRequest=new Map();let networkWatch=null, screenRequestAt=0, autoplayBlocked=false, screenWaitAt=0;
 const DEFAULT_ICE = [
   {urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478']},
   {urls: ['turn:eu-0.turn.peerjs.com:3478', 'turn:us-0.turn.peerjs.com:3478'], username: 'peerjs', credential: 'peerjsp'}
@@ -116,7 +116,7 @@ function roomTitle(){return roomSlug?roomSlug.split('-').map(x=>x.charAt(0).toUp
 function theme(t){document.documentElement.dataset.theme=t;try{localStorage.setItem('frame-theme',t);}catch{}$('theme').setAttribute('aria-label',t==='dark'?'Switch to light mode':'Switch to night mode');document.querySelector('meta[name=theme-color]').content=t==='dark'?'#141515':'#f5f5f2';}try{theme(localStorage.getItem('frame-theme')||'dark');$('nickname').value=localStorage.getItem('frame-name')||'';}catch{}$('theme').onclick=()=>theme(document.documentElement.dataset.theme==='dark'?'light':'dark');
 const initial=parseInvite(location.hash||new URL(location.href).searchParams.get('room')||'');if(tokenRE.test(initial.key))$('roomInput').value=(initial.slug?initial.slug+'.':'')+initial.key;function startLabel(){const joining=!!$('roomInput').value.trim();$('start').firstChild.textContent=joining?'Join room ':'Create room ';$('roomNameWrap').hidden=joining;}$('roomInput').oninput=startLabel;startLabel();
 function send(c,m){if(c?.open)try{c.send(m);}catch{}}function broadcast(m){for(const c of clients.values())send(c,m);}function toHost(m){if(host)handleHost(me,m);else send(up,m);}
-function enter(){joined=true;ui.landing.hidden=true;ui.room.hidden=false;status('Connected');networkText(networkLabel(activeNetwork));history.replaceState(null,'',inviteLink());$('roomTitle').textContent=roomTitle();renderPeople();$('mediaRetry').hidden=false;$('voiceCompat').hidden=!host;startNetworkWatch();updateVoiceStatus();$('mediaURL').disabled=!host;$('loadMovie').disabled=!host;$('permissionsToggle').hidden=!host;refreshAccess();if(!host)ui.notice.textContent='The host manages guest permissions. Calls and screen sharing remain available.';}
+function enter(){joined=true;ui.landing.hidden=true;ui.room.hidden=false;status('Connected');networkText(networkLabel(activeNetwork));history.replaceState(null,'',inviteLink());$('roomTitle').textContent=roomTitle();renderPeople();$('mediaRetry').hidden=false;$('voiceCompat').hidden=!host;startNetworkWatch();updateVoiceStatus();updateStageMute();$('mediaURL').disabled=!host;$('loadMovie').disabled=!host;$('permissionsToggle').hidden=!host;refreshAccess();if(!host)ui.notice.textContent='The host manages guest permissions. Calls and screen sharing remain available.';}
 const webPeerPattern = /^erev-beta-v2-[a-f0-9]{32}$/;
 const proofNoncePattern = /^[a-f0-9]{32}$/;
 const publicKeyPattern = /^B[A-Za-z0-9_-]{86}$/;
@@ -626,6 +626,7 @@ function syncVoiceElement(id, stream) {
     audio = document.createElement('audio');
     audio.autoplay = true;
     audio.playsInline = true;
+    audio.muted = callMuted;
     audio.dataset.id = id;
     audio.addEventListener('playing', updateVoiceStatus);
     $('voiceAudio').append(audio);
@@ -652,7 +653,7 @@ function playVoice(audio) {
   });
 }
 
-function renderPeople(){const root=$('people'),existing=new Map([...root.children].map(el=>[el.dataset.id,el]));for(const [p,person] of roster){let tile=existing.get(p);if(!tile){tile=document.createElement('div');tile.className='person';tile.dataset.id=p;const avatar=document.createElement('div');avatar.className='avatar';const v=document.createElement('video');v.autoplay=true;v.playsInline=true;v.muted=true;const n=document.createElement('span');n.className='name';const mic=document.createElement('span');mic.className='voice-indicator';tile.append(avatar,v,n,mic);if(p!==me){const range=document.createElement('input');range.type='range';range.min='0';range.max='1';range.step='.05';range.value=volumes.get(p)??1;range.className='vol';range.setAttribute('aria-label','Volume for '+person.name);range.oninput=()=>{const value=Number(range.value);volumes.set(p,value);const a=voiceElement(p);if(a)a.volume=value;const g=voiceGains.get(p);if(g)g.gain.value=value;};tile.append(range);}root.append(tile);}existing.delete(p);tile.querySelector('.avatar').textContent=person.name.charAt(0).toUpperCase();tile.querySelector('.name').textContent=p===me?name+' (you)':person.name;const s=p===me?localAV:streams.get(key(p,'av')),v=tile.querySelector('video'),tracks=s?.getVideoTracks().filter(t=>t.readyState==='live')||[];if(!tracks.length){if(v.srcObject)v.srcObject=null;}else if(!v.srcObject||v.srcObject.getVideoTracks().map(t=>t.id).join()!==tracks.map(t=>t.id).join()){v.srcObject=new MediaStream(tracks);play(v);}v.style.opacity=tracks.some(t=>t.enabled)?'1':'0';tile.querySelector('.voice-indicator').textContent=(p===me?localAV.getAudioTracks().some(t=>t.readyState==='live'):person.mic)?'MIC ON':'MIC OFF';if(p!==me){const connection=roomScreenConnection(p);const link=connection&&roomScreenLinks.get(connection);syncVoiceElement(p,link?.voicePlayable?link.voice:s);}}for(const el of existing.values())el.remove();for(const a of [...$('voiceAudio').children])if(!roster.has(a.dataset.id)){a.srcObject=null;a.remove();}for(const id of voiceGains.keys())if(!roster.has(id))clearVoicePlayback(id); $('count').textContent=roster.size+' / '+MAX;updateVoiceStatus();}
+function renderPeople(){const root=$('people'),existing=new Map([...root.children].map(el=>[el.dataset.id,el]));for(const [p,person] of roster){let tile=existing.get(p);if(!tile){tile=document.createElement('div');tile.className='person';tile.dataset.id=p;const avatar=document.createElement('div');avatar.className='avatar';const v=document.createElement('video');v.autoplay=true;v.playsInline=true;v.muted=true;const n=document.createElement('span');n.className='name';const mic=document.createElement('span');mic.className='voice-indicator';tile.append(avatar,v,n,mic);if(p!==me){const range=document.createElement('input');range.type='range';range.min='0';range.max='1';range.step='.05';range.value=volumes.get(p)??1;range.className='vol';range.setAttribute('aria-label','Volume for '+person.name);range.oninput=()=>{const value=Number(range.value);volumes.set(p,value);const a=voiceElement(p);if(a)a.volume=value;const g=voiceGains.get(p);if(g)g.gain.value=callMuted ? 0 : value;};tile.append(range);}root.append(tile);}existing.delete(p);tile.querySelector('.avatar').textContent=person.name.charAt(0).toUpperCase();tile.querySelector('.name').textContent=p===me?name+' (you)':person.name;const s=p===me?localAV:streams.get(key(p,'av')),v=tile.querySelector('video'),tracks=s?.getVideoTracks().filter(t=>t.readyState==='live')||[];if(!tracks.length){if(v.srcObject)v.srcObject=null;}else if(!v.srcObject||v.srcObject.getVideoTracks().map(t=>t.id).join()!==tracks.map(t=>t.id).join()){v.srcObject=new MediaStream(tracks);play(v);}v.style.opacity=tracks.some(t=>t.enabled)?'1':'0';tile.querySelector('.voice-indicator').textContent=(p===me?localAV.getAudioTracks().some(t=>t.readyState==='live'):person.mic)?'MIC ON':'MIC OFF';if(p!==me){const connection=roomScreenConnection(p);const link=connection&&roomScreenLinks.get(connection);syncVoiceElement(p,link?.voicePlayable?link.voice:s);}}for(const el of existing.values())el.remove();for(const a of [...$('voiceAudio').children])if(!roster.has(a.dataset.id)){a.srcObject=null;a.remove();}for(const id of voiceGains.keys())if(!roster.has(id))clearVoicePlayback(id); $('count').textContent=roster.size+' / '+MAX;updateVoiceStatus();}
 function localMic() {
   return !!roomMicTrack();
 }
@@ -749,7 +750,7 @@ function backupPlaying(id) {
 function updateVoiceRoute(id) {
   const audio = voiceElement(id);
   if (!audio) return;
-  const muted = voiceMode || (voiceBackup.has(id) && (voicePreferBackup || backupPlaying(id)));
+  const muted = callMuted || voiceMode || (voiceBackup.has(id) && (voicePreferBackup || backupPlaying(id)));
   if (muted) {
     audio.muted = true;
     if (!audio.paused) audio.pause();
@@ -833,10 +834,10 @@ function updateVoiceStatus() {
     const audio = voiceElement(id);
     return directVoiceReady(id) && audio.paused && !audio.muted;
   });
-  const needs = directBlocked || (backupInUse && !!voiceContext && voiceContext.state !== 'running');
-  $('enableSound').hidden = !(needs || voiceNeedsTap);
+  const needs = !callMuted && (directBlocked || (backupInUse && !!voiceContext && voiceContext.state !== 'running'));
+  $('enableSound').hidden = callMuted || !(needs || voiceNeedsTap);
   const label = voiceMode ? 'Room backup voice' : (backupInUse ? 'Backup voice' : 'Voice');
-  const remote = expected.length ? (directCount + backupCount) + '/' + expected.length +
+  const remote = callMuted ? 'Call muted on this device' : expected.length ? (directCount + backupCount) + '/' + expected.length +
     ' remote audio connected' + (backupCount ? ' (' + backupCount + ' on backup)' :
       roomCount ? ' (' + roomCount + ' via room)' : '') : 'No remote mics on';
   $('voiceStatus').textContent = label + ' · ' + (localMic() ? 'Mic on' : 'Mic off') + ' · ' +
@@ -975,7 +976,7 @@ function receiveVoicePacket(id, data) {
     let gain = voiceGains.get(id);
     if (!gain) {
       gain = context.createGain();
-      gain.gain.value = volumes.get(id) ?? 1;
+      gain.gain.value = callMuted ? 0 : (volumes.get(id) ?? 1);
       gain.connect(context.destination);
       voiceGains.set(id, gain);
     }
@@ -1243,31 +1244,29 @@ async function share(preferTab = false) {
 }
 function stopShare(notify=true){stopAndroidCapture();const s=localScreen;localScreen=null;const wasLocal=localPlayback||pendingLocal;localPlayback=false;pendingLocal=false;localSeekId='';if(s)s.getTracks().forEach(t=>{t.onended=null;t.stop();});if(wasLocal){const v=$('localMovie');v.pause();v.removeAttribute('src');v.load();if(localURL){URL.revokeObjectURL(localURL);localURL='';}$('localLabel').textContent='Local video';$('localLabel').setAttribute('aria-pressed','false');}republish('screen');setScreenShareControls(false);if(notify&&s)toHost({type:'share',on:false});renderStage();}$('share').onclick=()=>share();$('emptyShare').onclick=()=>share();
 const stageMute = $('stageMute');
-let videoMuted = false;
 let shareAudioMuted = false;
 
-function isSendingScreen() {
-  return !!localScreen && (!activeScreen || activeScreen === me);
+function canMuteSharedAudio() {
+  return localScreen && (!activeScreen || activeScreen === me) &&
+    localScreen.getAudioTracks().some(track => track.readyState === 'live');
 }
 
 function updateStageMute() {
-  const sharing = isSendingScreen();
-  const watching = !ui.screen.hidden || !ui.movie.hidden ||
-    (!youtubeStage.hidden && youtubeSession?.ready);
-  stageMute.hidden = sharing
-    ? !localScreen.getAudioTracks().some(track => track.readyState === 'live')
-    : !watching;
-  const muted = sharing ? shareAudioMuted : videoMuted;
+  stageMute.hidden = !joined;
+  const sharing = canMuteSharedAudio();
+  const muted = sharing ? shareAudioMuted : callMuted;
   const action = muted ? 'Unmute' : 'Mute';
-  stageMute.textContent = sharing ? action + ' share' : action;
-  stageMute.title = sharing ? action + ' shared audio for the room' : action + ' video audio on this device';
+  stageMute.textContent = action + (sharing ? ' share' : ' call');
+  stageMute.title = sharing ? action + ' shared audio for the room' : action + ' incoming call audio on this device';
   stageMute.setAttribute('aria-label', stageMute.title);
 }
 
-function syncYouTubeMute() {
-  if (!youtubeSession?.ready) return;
-  if (videoMuted) youtubeSession.player.mute();
-  else youtubeSession.player.unMute();
+function setCallMuted(muted) {
+  callMuted = muted;
+  for (const audio of $('voiceAudio').children) updateVoiceRoute(audio.dataset.id);
+  for (const [id, gain] of voiceGains) gain.gain.value = muted ? 0 : (volumes.get(id) ?? 1);
+  if (muted) updateVoiceStatus();
+  else enableSound();
 }
 
 function syncShareMute() {
@@ -1296,13 +1295,11 @@ function setShareStream(stream) {
 
 stageMute.onclick = () => {
   if (stageMute.hidden) return;
-  if (isSendingScreen()) {
+  if (canMuteSharedAudio()) {
     shareAudioMuted = !shareAudioMuted;
     syncShareMute();
   } else {
-    videoMuted = !videoMuted;
-    ui.movie.muted = ui.screen.muted = videoMuted;
-    syncYouTubeMute();
+    setCallMuted(!callMuted);
   }
   updateStageMute();
 };
@@ -1392,7 +1389,7 @@ document.addEventListener('fullscreenchange', () => {
   updateScreenZoom();
 });
 
-function renderStage(){const ownLocal=(localPlayback||pendingLocal)&&(!activeScreen||activeScreen===me);const s=currentScreenStream();const sharing=!!activeScreen||ownLocal;const browsing=!sharing&&!!browserState;const youtube=!sharing&&!browsing&&isYouTubeMovie();$('browserStage').hidden=!browsing;updateYouTubeStage(youtube);$('localMovie').hidden=!ownLocal;ui.screen.hidden=ownLocal||!sharing||!s;ui.movie.hidden=sharing||browsing||!movieState||youtube;$('empty').hidden=ownLocal||browsing||(sharing&&!!s)||(!sharing&&!!movieState);const displayStream=ownLocal?null:s||null;if(ui.screen.srcObject!==displayStream){autoplayBlocked=false;ui.screen.srcObject=displayStream;ui.screen.muted=activeScreen===me||videoMuted;if(displayStream){ui.screen.playsInline=true;ui.screen.autoplay=true;play(ui.screen);}}if(sharing&&!s&&!ownLocal){$('empty').querySelector('h2').textContent='Connecting to shared screen…';}else $('empty').querySelector('h2').textContent='Make it movie night.';if((sharing||browsing)&&!ui.movie.paused)ui.movie.pause();refreshAccess();updateMediaOverlay();updateScreenZoom();updateStageMute();}
+function renderStage(){const ownLocal=(localPlayback||pendingLocal)&&(!activeScreen||activeScreen===me);const s=currentScreenStream();const sharing=!!activeScreen||ownLocal;const browsing=!sharing&&!!browserState;const youtube=!sharing&&!browsing&&isYouTubeMovie();$('browserStage').hidden=!browsing;updateYouTubeStage(youtube);$('localMovie').hidden=!ownLocal;ui.screen.hidden=ownLocal||!sharing||!s;ui.movie.hidden=sharing||browsing||!movieState||youtube;$('empty').hidden=ownLocal||browsing||(sharing&&!!s)||(!sharing&&!!movieState);const displayStream=ownLocal?null:s||null;if(ui.screen.srcObject!==displayStream){autoplayBlocked=false;ui.screen.srcObject=displayStream;ui.screen.muted=activeScreen===me;if(displayStream){ui.screen.playsInline=true;ui.screen.autoplay=true;play(ui.screen);}}if(sharing&&!s&&!ownLocal){$('empty').querySelector('h2').textContent='Connecting to shared screen…';}else $('empty').querySelector('h2').textContent='Make it movie night.';if((sharing||browsing)&&!ui.movie.paused)ui.movie.pause();refreshAccess();updateMediaOverlay();updateScreenZoom();updateStageMute();}
 
 function chooseLocal(){if(!joined)return;if(localPlayback||pendingLocal){stopShare();return;}if(localScreen||activeScreen){toast('Stop the current share first.');return;}$('localFile').click();}
 $('localLabel').onclick=chooseLocal;$('emptyLocal').onclick=chooseLocal;
@@ -1666,8 +1663,6 @@ function mountYouTube(state) {
         session.player = event.target;
         session.ready = true;
         event.target.setVolume(Number($('movieVolume').value) * 100);
-        syncYouTubeMute();
-        updateStageMute();
         setYouTubeMessage(host ? 'Play or pause to control the room.' : 'Following the room’s playback.');
         if (!host) applyYouTubePlayback();
       },
