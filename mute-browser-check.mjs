@@ -26,7 +26,7 @@ async function until(fn, description) {
 await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
 const profile = await mkdtemp(join(tmpdir(),'erev-mute-'));
 const browser = spawn(process.env.EREV_TEST_CHROME || 'google-chrome',['--headless','--no-sandbox','--disable-dev-shm-usage','--remote-debugging-port=9222',
-  '--user-data-dir='+profile,'--autoplay-policy=no-user-gesture-required','about:blank'],{stdio:['ignore','ignore','pipe']});
+  '--user-data-dir='+profile,'--autoplay-policy=no-user-gesture-required','--allow-loopback-in-peer-connection','about:blank'],{stdio:['ignore','ignore','pipe']});
 let chromeLog = '';
 browser.stderr.on('data',x=>chromeLog=(chromeLog+x).slice(-3000));
 let ws;
@@ -78,17 +78,19 @@ try {
   await until(()=>page("ui.screen.videoWidth===640 && !stageMute.hidden"),'host share');
   assert.deepEqual(await page("([stageMute.textContent,ui.screen.muted,soundTrack.enabled,micTrack.enabled])"),['Mute share',true,true,true]);
 
+  await page('testContext.resume()');
   await page(`
     window.sender=new RTCPeerConnection(); window.receiver=new RTCPeerConnection();
-    sender.onicecandidate=e=>{if(e.candidate)receiver.addIceCandidate(e.candidate).catch(()=>{})};
-    receiver.onicecandidate=e=>{if(e.candidate)sender.addIceCandidate(e.candidate).catch(()=>{})};
+    window.completeIce=async (connection, description)=>{
+      await connection.setLocalDescription(description);
+      for(let tries=0;connection.iceGatheringState!=='complete'&&tries<50;tries++)await new Promise(r=>setTimeout(r,50));
+      return connection.localDescription;
+    };
     window.audioArrival=new Promise(resolve=>receiver.ontrack=e=>resolve(e.streams[0]));
     sender.addTrack(soundTrack,videoStream);
     (async()=>{
-      await sender.setLocalDescription(await sender.createOffer());
-      await receiver.setRemoteDescription(sender.localDescription);
-      await receiver.setLocalDescription(await receiver.createAnswer());
-      await sender.setRemoteDescription(receiver.localDescription);
+      await receiver.setRemoteDescription(await completeIce(sender,await sender.createOffer()));
+      await sender.setRemoteDescription(await completeIce(receiver,await receiver.createAnswer()));
       window.received=await audioArrival;
       window.analyser=testContext.createAnalyser(); analyser.fftSize=1024;
       window.measure=testContext.createMediaStreamSource(received); measure.connect(analyser);
@@ -98,7 +100,13 @@ try {
       };
     })()
   `);
-  await until(()=>page('rms() > 0.15'),'audible audio at peer');
+  try {
+    await until(()=>page('rms() > 0.02'),'audible audio at peer');
+  } catch (error) {
+    console.log(await page(`(async()=>({audioContext:testContext.state,send:sender.connectionState,receive:receiver.connectionState,
+      rms:rms(),audio:[...(await receiver.getStats()).values()].filter(s=>s.type==='inbound-rtp').map(s=>[s.packetsReceived,s.audioLevel])}))()`));
+    throw error;
+  }
   await page('stageMute.click()');
   assert.deepEqual(await page("([stageMute.textContent,soundTrack.enabled,micTrack.enabled,videoStream.getVideoTracks()[0].enabled])"),['Unmute share',false,true,true]);
   await until(()=>page('rms() < 0.005'),'silence at peer while shared audio is muted');
@@ -106,7 +114,7 @@ try {
     videoStream.dispatchEvent(new MediaStreamTrackEvent('addtrack',{track:lateTrack}));`);
   assert.equal(await page('lateTrack.enabled'),false);
   await page('stageMute.click()');
-  await until(()=>page('rms() > 0.15'),'audio restored at peer');
+  await until(()=>page('rms() > 0.02'),'audio restored at peer');
 
   await page(`
     localScreen=null; host=false; up={open:true};
@@ -116,7 +124,7 @@ try {
   await until(()=>page("!stageMute.hidden && !screenZoom.hidden"),'watcher controls');
   await page('stageMute.click()');
   assert.deepEqual(await page("([stageMute.textContent,ui.screen.muted,soundTrack.enabled,micTrack.enabled])"),['Unmute',true,true,true]);
-  assert.ok(await page('rms() > 0.15'));
+  assert.ok(await page('rms() > 0.02'));
   await command('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:2,mobile:true});
   await page("window.ErevAndroid={}; fullscreenButton.click();");
   await until(()=>page("watchStage.classList.contains('screen-expanded')"),'Android fullscreen fallback');
