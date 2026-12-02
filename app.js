@@ -1245,7 +1245,83 @@ async function share(preferTab = false) {
 function stopShare(notify=true){stopAndroidCapture();const s=localScreen;localScreen=null;const wasLocal=localPlayback||pendingLocal;localPlayback=false;pendingLocal=false;localSeekId='';if(s)s.getTracks().forEach(t=>{t.onended=null;t.stop();});if(wasLocal){const v=$('localMovie');v.pause();v.removeAttribute('src');v.load();if(localURL){URL.revokeObjectURL(localURL);localURL='';}$('localLabel').textContent='Local video';$('localLabel').setAttribute('aria-pressed','false');}republish('screen');setScreenShareControls(false);if(notify&&s)toHost({type:'share',on:false});renderStage();}$('share').onclick=()=>share();$('emptyShare').onclick=()=>share();
 const stageMute = $('stageMute');
 const shareMute = $('shareMute');
+const floatShareControls = $('floatShareControls');
 let shareAudioMuted = false;
+let floatingControls = null;
+
+function updateFloatingControls(presenting) {
+  floatShareControls.hidden = !presenting || !window.documentPictureInPicture?.requestWindow;
+  if (!presenting && floatingControls) {
+    const pip = floatingControls.window;
+    floatingControls = null;
+    pip.close();
+  }
+  floatShareControls.setAttribute('aria-pressed', String(!!floatingControls));
+  if (!floatingControls) return;
+  for (const [button, original] of [[floatingControls.call, stageMute], [floatingControls.share, shareMute]]) {
+    button.textContent = original.textContent;
+    button.disabled = original.disabled;
+    button.title = original.title;
+    button.setAttribute('aria-label', original.title);
+  }
+}
+
+floatShareControls.onclick = async () => {
+  if (floatingControls) {
+    floatingControls.window.close();
+    return;
+  }
+  if (floatShareControls.hidden || floatShareControls.disabled) return;
+  const stream = localScreen;
+  floatShareControls.disabled = true;
+  let pip;
+  try {
+    pip = await window.documentPictureInPicture.requestWindow({width:280, height:132});
+    if (leaving || stream !== localScreen || !isPresenting()) {
+      pip.close();
+      return;
+    }
+    const doc = pip.document;
+    doc.title = 'Erev share controls';
+    doc.documentElement.lang = 'en';
+    const style = doc.createElement('style');
+    style.textContent = `
+      * { box-sizing: border-box; }
+      body { margin: 0; padding: 12px; color-scheme: dark; background: #141515; color: #f4f5ef;
+        font: 14px system-ui, sans-serif; display: grid; gap: 10px; }
+      h1 { margin: 0; font-size: 14px; }
+      .controls { display: flex; flex-wrap: wrap; gap: 6px; }
+      button { flex: 1 0 112px; min-height: 44px; padding: 6px; border-radius: 8px; cursor: pointer;
+        border: 1px solid #555e50; background: #232720; color: inherit; font: inherit; }
+      button:focus-visible { outline: 2px solid #c8ef61; outline-offset: 2px; }
+      button:disabled { opacity: .65; cursor: default; }
+    `;
+    doc.head.append(style);
+    const heading = doc.createElement('h1');
+    heading.textContent = 'Erev share controls';
+    const controls = doc.createElement('div');
+    controls.className = 'controls';
+    const call = doc.createElement('button');
+    const share = doc.createElement('button');
+    call.type = share.type = 'button';
+    call.onclick = () => stageMute.click();
+    share.onclick = () => shareMute.click();
+    controls.append(call, share);
+    doc.body.replaceChildren(heading, controls);
+    floatingControls = {window:pip, call, share};
+    pip.addEventListener('pagehide', () => {
+      if (floatingControls?.window !== pip) return;
+      floatingControls = null;
+      updateStageMute();
+    }, {once:true});
+    updateStageMute();
+  } catch {
+    pip?.close();
+    notice('Could not open floating controls. Return to the Erev tab and try again.');
+  } finally {
+    floatShareControls.disabled = false;
+  }
+};
 
 function isPresenting() {
   return !!localScreen && (!activeScreen || activeScreen === me);
@@ -1264,6 +1340,7 @@ function updateStageMute() {
   shareMute.textContent = hasAudio ? (shareAudioMuted ? 'Unmute share' : 'Mute share') : 'No share audio';
   shareMute.title = hasAudio ? shareMute.textContent + ' audio for the room' : 'This screen share has no captured audio';
   shareMute.setAttribute('aria-label', shareMute.title);
+  updateFloatingControls(presenting);
 
   if (!canExpandSharedStage() && watchStage.classList.contains('screen-expanded')) setExpandedScreen(false);
 }
