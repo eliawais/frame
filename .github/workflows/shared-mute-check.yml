@@ -15,4 +15,10 @@ jobs:
           node-version: 24
       - run: node --check app.js
       - run: node beta/build.mjs
-      - run: timeout 75 node mute-browser-check.mjs
+      - name: Test in isolated Chromium
+        run: |
+          export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/erev-chromium"
+          npx --yes --package=playwright@1.56.1 playwright install chromium --only-shell
+          export EREV_TEST_CHROME="$(find "$PLAYWRIGHT_BROWSERS_PATH" -type f -name chrome-headless-shell -print -quit)"
+          test -x "$EREV_TEST_CHROME"
+          timeout 90 node mute-browser-check.mjs

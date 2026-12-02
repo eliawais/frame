@@ -16,7 +16,7 @@ const server = createServer(async (req,res) => {
 });
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(fn, description) {
-  for (let i=0; i<100; i++) {
+  for (let i=0; i<160; i++) {
     const answer = await fn();
     if (answer) return answer;
     await delay(100);
@@ -25,7 +25,7 @@ async function until(fn, description) {
 }
 await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
 const profile = await mkdtemp(join(tmpdir(),'erev-mute-'));
-const browser = spawn('google-chrome',['--headless','--no-sandbox','--disable-dev-shm-usage','--remote-debugging-port=9222', '--disable-crashpad-for-testing',
+const browser = spawn(process.env.EREV_TEST_CHROME || 'google-chrome',['--headless','--no-sandbox','--disable-dev-shm-usage','--remote-debugging-port=9222',
   '--user-data-dir='+profile,'--autoplay-policy=no-user-gesture-required','about:blank'],{stdio:['ignore','ignore','pipe']});
 let chromeLog = '';
 browser.stderr.on('data',x=>chromeLog=(chromeLog+x).slice(-3000));
