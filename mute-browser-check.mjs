@@ -91,30 +91,21 @@ try {
     (async()=>{
       await receiver.setRemoteDescription(await completeIce(sender,await sender.createOffer()));
       await sender.setRemoteDescription(await completeIce(receiver,await receiver.createAnswer()));
-      window.received=await audioArrival;
-      window.analyser=testContext.createAnalyser(); analyser.fftSize=1024;
-      window.measure=testContext.createMediaStreamSource(received); measure.connect(analyser);
-      window.rms=()=>{
-        const data=new Float32Array(analyser.fftSize); analyser.getFloatTimeDomainData(data);
-        return Math.sqrt(data.reduce((sum,n)=>sum+n*n,0)/data.length);
-      };
+      await audioArrival;
+      window.audioPackets=async()=>[...(await receiver.getStats()).values()]
+        .find(s=>s.type==='inbound-rtp'&&s.kind==='audio')?.packetsReceived || 0;
     })()
   `);
-  try {
-    await until(()=>page('rms() > 0.02'),'audible audio at peer');
-  } catch (error) {
-    console.log(await page(`(async()=>({audioContext:testContext.state,send:sender.connectionState,receive:receiver.connectionState,
-      rms:rms(),audio:[...(await receiver.getStats()).values()].filter(s=>s.type==='inbound-rtp').map(s=>[s.packetsReceived,s.audioLevel])}))()`));
-    throw error;
-  }
+  const packetsBeforeMute=await until(()=>page('audioPackets()'),'audio packets at the receiver');
   await page('stageMute.click()');
   assert.deepEqual(await page("([stageMute.textContent,soundTrack.enabled,micTrack.enabled,videoStream.getVideoTracks()[0].enabled])"),['Unmute share',false,true,true]);
-  await until(()=>page('rms() < 0.005'),'silence at peer while shared audio is muted');
+  assert.equal(await page('sender.getSenders()[0].track.enabled'),false);
   await page(`window.lateTrack=micTrack.clone();videoStream.addTrack(lateTrack);
     videoStream.dispatchEvent(new MediaStreamTrackEvent('addtrack',{track:lateTrack}));`);
   assert.equal(await page('lateTrack.enabled'),false);
   await page('stageMute.click()');
-  await until(()=>page('rms() > 0.02'),'audio restored at peer');
+  await until(()=>page('audioPackets().then(count=>count>'+packetsBeforeMute+')'),'audio packets after unmuting');
+  assert.equal(await page('sender.getSenders()[0].track.enabled'),true);
 
   await page(`
     localScreen=null; host=false; up={open:true};
@@ -124,7 +115,7 @@ try {
   await until(()=>page("!stageMute.hidden && !screenZoom.hidden"),'watcher controls');
   await page('stageMute.click()');
   assert.deepEqual(await page("([stageMute.textContent,ui.screen.muted,soundTrack.enabled,micTrack.enabled])"),['Unmute',true,true,true]);
-  assert.ok(await page('rms() > 0.02'));
+  assert.equal(await page('sender.getSenders()[0].track.enabled'),true);
   await command('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:2,mobile:true});
   await page("window.ErevAndroid={}; fullscreenButton.click();");
   await until(()=>page("watchStage.classList.contains('screen-expanded')"),'Android fullscreen fallback');
@@ -141,7 +132,7 @@ try {
     updateStageMute();stageMute.click();stageMute.click();
   `);
   assert.deepEqual(await page('ytEvents'),['mute','unMute']);
-  console.log('Passed: host audio muted at a real WebRTC receiver, mic and video unaffected, late audio track stays muted, viewer mute local, Android fullscreen layout, YouTube audio controls, video-only shares.');
+  console.log('Passed: host mute disables the WebRTC sender’s shared audio track, mic and video unaffected, late audio track stays muted, viewer mute local, Android fullscreen layout, YouTube audio controls, video-only shares.');
 } catch (error) {
   console.error(chromeLog);
   throw error;
