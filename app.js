@@ -1244,21 +1244,28 @@ async function share(preferTab = false) {
 }
 function stopShare(notify=true){stopAndroidCapture();const s=localScreen;localScreen=null;const wasLocal=localPlayback||pendingLocal;localPlayback=false;pendingLocal=false;localSeekId='';if(s)s.getTracks().forEach(t=>{t.onended=null;t.stop();});if(wasLocal){const v=$('localMovie');v.pause();v.removeAttribute('src');v.load();if(localURL){URL.revokeObjectURL(localURL);localURL='';}$('localLabel').textContent='Local video';$('localLabel').setAttribute('aria-pressed','false');}republish('screen');setScreenShareControls(false);if(notify&&s)toHost({type:'share',on:false});renderStage();}$('share').onclick=()=>share();$('emptyShare').onclick=()=>share();
 const stageMute = $('stageMute');
+const shareMute = $('shareMute');
 let shareAudioMuted = false;
 
-function canMuteSharedAudio() {
-  return localScreen && (!activeScreen || activeScreen === me) &&
-    localScreen.getAudioTracks().some(track => track.readyState === 'live');
+function isPresenting() {
+  return !!localScreen && (!activeScreen || activeScreen === me);
 }
 
 function updateStageMute() {
   stageMute.hidden = !joined;
-  const sharing = canMuteSharedAudio();
-  const muted = sharing ? shareAudioMuted : callMuted;
-  const action = muted ? 'Unmute' : 'Mute';
-  stageMute.textContent = action + (sharing ? ' share' : ' call');
-  stageMute.title = sharing ? action + ' shared audio for the room' : action + ' incoming call audio on this device';
+  stageMute.textContent = callMuted ? 'Unmute call' : 'Mute call';
+  stageMute.title = stageMute.textContent + ' audio on this device';
   stageMute.setAttribute('aria-label', stageMute.title);
+
+  const presenting = joined && isPresenting();
+  const hasAudio = presenting && localScreen.getAudioTracks().some(track => track.readyState === 'live');
+  shareMute.hidden = !presenting;
+  shareMute.disabled = !hasAudio;
+  shareMute.textContent = hasAudio ? (shareAudioMuted ? 'Unmute share' : 'Mute share') : 'No share audio';
+  shareMute.title = hasAudio ? shareMute.textContent + ' audio for the room' : 'This screen share has no captured audio';
+  shareMute.setAttribute('aria-label', shareMute.title);
+
+  if (!canExpandSharedStage() && watchStage.classList.contains('screen-expanded')) setExpandedScreen(false);
 }
 
 function setCallMuted(muted) {
@@ -1295,12 +1302,14 @@ function setShareStream(stream) {
 
 stageMute.onclick = () => {
   if (stageMute.hidden) return;
-  if (canMuteSharedAudio()) {
-    shareAudioMuted = !shareAudioMuted;
-    syncShareMute();
-  } else {
-    setCallMuted(!callMuted);
-  }
+  setCallMuted(!callMuted);
+  updateStageMute();
+};
+
+shareMute.onclick = () => {
+  if (shareMute.hidden || shareMute.disabled) return;
+  shareAudioMuted = !shareAudioMuted;
+  syncShareMute();
   updateStageMute();
 };
 
@@ -1842,6 +1851,10 @@ $('movieVolume').oninput = () => {
   ui.movie.volume = ui.screen.volume = $('localMovie').volume = volume;
   if (youtubeSession?.ready) youtubeSession.player.setVolume(volume * 100);
 };
+function canExpandSharedStage() {
+  return !screenZoom.hidden || !shareMute.hidden;
+}
+
 fullscreenButton.onclick = async () => {
   if (watchStage.classList.contains('screen-expanded')) {
     setExpandedScreen(false);
@@ -1851,15 +1864,15 @@ fullscreenButton.onclick = async () => {
     await document.exitFullscreen?.();
     return;
   }
-  if (watchStage.requestFullscreen && !(window.ErevAndroid && !screenZoom.hidden)) {
+  if (watchStage.requestFullscreen && !(window.ErevAndroid && canExpandSharedStage())) {
     try {
       await watchStage.requestFullscreen();
       return;
     } catch {
-      if (screenZoom.hidden) { toast('Fullscreen unavailable'); return; }
+      if (!canExpandSharedStage()) { toast('Fullscreen unavailable'); return; }
     }
   }
-  if (!screenZoom.hidden) {
+  if (canExpandSharedStage()) {
     setExpandedScreen(true);
   } else if (!$('localMovie').hidden) {
     $('localMovie').webkitEnterFullscreen?.();
