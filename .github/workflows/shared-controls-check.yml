@@ -1,0 +1,24 @@
+name: Verify shared-screen control visibility
+on:
+  push:
+    branches: [shared-controls-check]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node --check app.js
+      - run: node beta/build.mjs
+      - name: Check tap-to-reveal controls
+        run: |
+          export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/erev-chromium"
+          npx --yes --package=playwright@1.56.1 playwright install chromium --only-shell
+          export EREV_TEST_CHROME="$(find "$PLAYWRIGHT_BROWSERS_PATH" -type f \( -name chrome-headless-shell -o -name headless_shell \) -print -quit)"
+          test -x "$EREV_TEST_CHROME"
+          timeout -k 5s 55s node controls-browser-check.mjs

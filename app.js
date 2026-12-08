@@ -1401,11 +1401,36 @@ const zoomValue = $('screenZoomValue');
 let zoomSharer = '';
 let manualZoom = 100;
 let fillScreen = false;
+let stageControlsTimer;
+let stageControlsStream = null;
+
+function revealStageControls() {
+  clearTimeout(stageControlsTimer);
+  watchStage.classList.remove('stage-controls-idle');
+  if (stageControlsStream && zoomPanel.hidden) {
+    stageControlsTimer = setTimeout(() => watchStage.classList.add('stage-controls-idle'), 3000);
+  }
+}
+
+function updateStageControlsVisibility() {
+  const stream = activeScreen && !ui.screen.hidden && screenIsPlaying() ? ui.screen.srcObject : null;
+  if (stream === stageControlsStream) return;
+  stageControlsStream = stream;
+  revealStageControls();
+}
+
+watchStage.addEventListener('click', revealStageControls);
+watchStage.addEventListener('focusin', revealStageControls);
+for (const event of ['playing', 'pause', 'emptied']) {
+  ui.screen.addEventListener(event, updateStageControlsVisibility);
+}
 
 function setZoomPanel(open) {
+  if (zoomPanel.hidden === !open) return;
   zoomPanel.hidden = !open;
   zoomToggle.setAttribute('aria-expanded', String(open));
   if (!open && zoomPanel.contains(document.activeElement) && !screenZoom.hidden) zoomToggle.focus();
+  revealStageControls();
 }
 
 function updateScreenZoom() {
@@ -1443,6 +1468,7 @@ function setExpandedScreen(expanded) {
   watchStage.classList.toggle('screen-expanded', expanded);
   fullscreenButton.setAttribute('aria-label', expanded ? 'Exit fullscreen' : 'Fullscreen');
   fullscreenButton.title = expanded ? 'Exit fullscreen' : 'Fullscreen';
+  revealStageControls();
 }
 
 zoomToggle.onclick = () => setZoomPanel(zoomPanel.hidden);
@@ -1473,9 +1499,10 @@ document.addEventListener('fullscreenchange', () => {
   fullscreenButton.setAttribute('aria-label', expanded ? 'Exit fullscreen' : 'Fullscreen');
   fullscreenButton.title = expanded ? 'Exit fullscreen' : 'Fullscreen';
   updateScreenZoom();
+  revealStageControls();
 });
 
-function renderStage(){const ownLocal=(localPlayback||pendingLocal)&&(!activeScreen||activeScreen===me);const s=currentScreenStream();const sharing=!!activeScreen||ownLocal;const browsing=!sharing&&!!browserState;const youtube=!sharing&&!browsing&&isYouTubeMovie();$('browserStage').hidden=!browsing;updateYouTubeStage(youtube);$('localMovie').hidden=!ownLocal;ui.screen.hidden=ownLocal||!sharing||!s;ui.movie.hidden=sharing||browsing||!movieState||youtube;$('empty').hidden=ownLocal||browsing||(sharing&&!!s)||(!sharing&&!!movieState);const displayStream=ownLocal?null:s||null;if(ui.screen.srcObject!==displayStream){autoplayBlocked=false;ui.screen.srcObject=displayStream;ui.screen.muted=activeScreen===me;if(displayStream){ui.screen.playsInline=true;ui.screen.autoplay=true;play(ui.screen);}}if(sharing&&!s&&!ownLocal){$('empty').querySelector('h2').textContent='Connecting to shared screen…';}else $('empty').querySelector('h2').textContent='Make it movie night.';if((sharing||browsing)&&!ui.movie.paused)ui.movie.pause();refreshAccess();updateMediaOverlay();updateScreenZoom();updateStageMute();}
+function renderStage(){const ownLocal=(localPlayback||pendingLocal)&&(!activeScreen||activeScreen===me);const s=currentScreenStream();const sharing=!!activeScreen||ownLocal;const browsing=!sharing&&!!browserState;const youtube=!sharing&&!browsing&&isYouTubeMovie();$('browserStage').hidden=!browsing;updateYouTubeStage(youtube);$('localMovie').hidden=!ownLocal;ui.screen.hidden=ownLocal||!sharing||!s;ui.movie.hidden=sharing||browsing||!movieState||youtube;$('empty').hidden=ownLocal||browsing||(sharing&&!!s)||(!sharing&&!!movieState);const displayStream=ownLocal?null:s||null;if(ui.screen.srcObject!==displayStream){autoplayBlocked=false;ui.screen.srcObject=displayStream;ui.screen.muted=activeScreen===me;if(displayStream){ui.screen.playsInline=true;ui.screen.autoplay=true;play(ui.screen);}}if(sharing&&!s&&!ownLocal){$('empty').querySelector('h2').textContent='Connecting to shared screen…';}else $('empty').querySelector('h2').textContent='Make it movie night.';if((sharing||browsing)&&!ui.movie.paused)ui.movie.pause();refreshAccess();updateMediaOverlay();updateScreenZoom();updateStageMute();updateStageControlsVisibility();}
 
 function chooseLocal(){if(!joined)return;if(localPlayback||pendingLocal){stopShare();return;}if(localScreen||activeScreen){toast('Stop the current share first.');return;}$('localFile').click();}
 $('localLabel').onclick=chooseLocal;$('emptyLocal').onclick=chooseLocal;
