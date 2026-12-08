@@ -5,6 +5,9 @@ let voiceMode=false,voiceContext=null,voiceInput=null,voiceProcessor=null,voiceS
 const voiceRate = new Map(), voiceLast = new Map(), voiceRequestAt = new Map();
 const voiceMissingSince = new Map(), voiceBackup = new Set(), voiceWarmUntil = new Map();
 const voiceSubscribers = new Map(), voiceCaptureRequested = new Set();
+const voicePacketSamples = new WeakMap();
+const voicePacketTimeout = 6500;
+let checkingVoicePackets = false;
 let voiceSending = false, voicePreferBackup = false, callMuted = false;const retryAttempts=new Map(), retryTimers=new Map(), lastMediaRequest=new Map();let networkWatch=null, screenRequestAt=0, autoplayBlocked=false, screenWaitAt=0;
 const DEFAULT_ICE = [
   {urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478']},
@@ -471,7 +474,7 @@ function currentScreenStream() {
 function sourceFor(kind){return kind==='screen'?localScreen:localAV;}
 function hasSource(kind){return !!sourceFor(kind)?.getTracks().some(t=>t.readyState==='live');}
 function clearRetry(k){const timer=retryTimers.get(k);if(timer)clearTimeout(timer);retryTimers.delete(k);}
-function scheduleRetry(p,kind){const k=key(p,kind);if(leaving||!roster.has(p)||!hasSource(kind)||retryTimers.has(k))return;const attempts=retryAttempts.get(k)||0;if(attempts>=3){networkText('A media connection failed after retries. A dedicated TURN relay may be required.');return;}retryAttempts.set(k,attempts+1);retryTimers.set(k,setTimeout(()=>{retryTimers.delete(k);if(!out.has(k)&&roster.has(p)&&hasSource(kind))publishMedia();},1000*Math.pow(2,attempts)));}
+function scheduleRetry(p,kind){const k=key(p,kind);if(leaving||!roster.has(p)||!hasSource(kind)||retryTimers.has(k))return;const attempts=retryAttempts.get(k)||0;if(attempts>=3){if(kind==='av'&&!localAV.getVideoTracks().length)checkVoiceRetry();else networkText('A media connection failed after retries. A dedicated TURN relay may be required.');return;}retryAttempts.set(k,attempts+1);retryTimers.set(k,setTimeout(()=>{retryTimers.delete(k);if(!out.has(k)&&roster.has(p)&&hasSource(kind))publishMedia();},1000*Math.pow(2,attempts)));}
 function watchConnection(c,onFailure,onConnected){const pc=c.peerConnection;if(!pc)return;let failed=false,disconnectTimer,deadline;const good=()=>['connected','completed'].includes(pc.iceConnectionState)||pc.connectionState==='connected';const stop=()=>{clearTimeout(disconnectTimer);clearTimeout(deadline);pc.removeEventListener('iceconnectionstatechange',check);pc.removeEventListener('connectionstatechange',check);};function fail(){if(failed)return;failed=true;stop();onFailure();}function check(){if(good()){clearTimeout(disconnectTimer);clearTimeout(deadline);onConnected?.();return;}if(pc.iceConnectionState==='failed'||pc.connectionState==='failed'){fail();return;}if(pc.iceConnectionState==='disconnected'||pc.connectionState==='disconnected'){if(!disconnectTimer)disconnectTimer=setTimeout(()=>{if(!good())fail();},7000);}else{clearTimeout(disconnectTimer);disconnectTimer=null;}}deadline=setTimeout(()=>{if(!good())fail();},22000);pc.addEventListener('iceconnectionstatechange',check);pc.addEventListener('connectionstatechange',check);c.on('close',stop);c.on('error',stop);check();}
 const pendingMedia = new Set();
 
@@ -577,8 +580,9 @@ function startNetworkWatch() {
   networkWatch = setInterval(async () => {
     if (!joined || leaving) return;
     updateMediaOverlay();
-    updateVoiceStatus();
+    void checkVoicePackets();
     checkVoiceRetry();
+    updateVoiceStatus();
     if (activeScreen && activeScreen !== me && !autoplayBlocked && !screenIsPlaying() &&
       Date.now() - screenWaitAt > 6500 && Date.now() - screenRequestAt > 14000) {
       screenRequestAt = Date.now();
@@ -739,8 +743,68 @@ function handleVoiceHost(who, message) {
   return false;
 }
 
+function directVoiceTrack(id) {
+  return voiceElement(id)?.srcObject?.getAudioTracks().find(track => track.readyState === 'live' && !track.muted);
+}
+
 function directVoiceReady(id) {
-  return !!voiceElement(id)?.srcObject?.getAudioTracks().some(track => track.readyState === 'live' && !track.muted);
+  return !!directVoiceTrack(id);
+}
+
+function voiceReceiver(id, track) {
+  const room = roomScreenConnection(id);
+  const media = incoming.get(key(id,'av'));
+  for (const connection of [room, media]) {
+    const receiver = connection?.peerConnection?.getReceivers?.().find(receiver => receiver.track === track);
+    if (receiver) return receiver;
+  }
+}
+
+function voicePacketsFlowing(id, now = Date.now()) {
+  const track = directVoiceTrack(id);
+  if (!track) return false;
+  const sample = voicePacketSamples.get(track);
+  if (sample === null) return true;
+  if (!sample) return !voiceReceiver(id, track)?.getStats;
+  return !!sample.lastPacketAt && now - sample.lastPacketAt < voicePacketTimeout;
+}
+
+async function checkVoicePackets() {
+  if (checkingVoicePackets || voiceMode || voicePreferBackup) return;
+  checkingVoicePackets = true;
+  try {
+    await Promise.all([...roster.values()].filter(person => person.id !== me && person.mic).map(async ({id}) => {
+      const track = directVoiceTrack(id);
+      const receiver = track && voiceReceiver(id, track);
+      if (!receiver?.getStats) return;
+      try {
+        const stats = await receiver.getStats();
+        let received = 0;
+        stats.forEach(stat => {
+          if (stat.type === 'inbound-rtp' && (stat.kind ?? stat.mediaType) === 'audio') {
+            received += stat.packetsReceived || 0;
+          }
+        });
+        if (directVoiceTrack(id) !== track) return;
+        const now = Date.now();
+        const previous = voicePacketSamples.get(track);
+        voicePacketSamples.set(track, {
+          received,
+          firstCheckedAt: previous?.firstCheckedAt ?? now,
+          lastPacketAt: received > (previous?.received ?? 0) ? now : (previous?.lastPacketAt ?? 0),
+        });
+      } catch {
+        // Browsers without receiver statistics can still use track state.
+        if (voicePacketSamples.get(track) === undefined) voicePacketSamples.set(track, null);
+      }
+    }));
+  } finally {
+    checkingVoicePackets = false;
+  }
+  if (joined && !leaving) {
+    checkVoiceRetry();
+    updateVoiceStatus();
+  }
 }
 
 function backupPlaying(id) {
@@ -774,7 +838,8 @@ function setBackupSubscription(id, enabled) {
 function requestVoiceRetry() {
   if (!joined || voiceMode || voicePreferBackup) return;
   for (const [id, person] of roster) {
-    if (id !== me && person.mic && !directVoiceReady(id)) {
+    if (id !== me && person.mic && !voicePacketsFlowing(id)) {
+      setBackupSubscription(id, true);
       toHost({type: 'voiceRetry', target: id});
     }
   }
@@ -792,15 +857,18 @@ function checkVoiceRetry() {
       setBackupSubscription(id, true);
       continue;
     }
-    if (directVoiceReady(id)) {
+    if (voicePacketsFlowing(id, now)) {
       voiceWarmUntil.delete(id);
       voiceMissingSince.delete(id);
       setBackupSubscription(id, false);
       updateVoiceRoute(id);
       continue;
     }
-    if (!voiceMissingSince.has(id)) voiceMissingSince.set(id, now);
-    if (now - voiceMissingSince.get(id) >= 6500 && now >= (voiceWarmUntil.get(id) || 0)) {
+    if (!voiceMissingSince.has(id)) {
+      const sample = voicePacketSamples.get(directVoiceTrack(id));
+      voiceMissingSince.set(id, sample?.lastPacketAt || sample?.firstCheckedAt || now);
+    }
+    if (now - voiceMissingSince.get(id) >= voicePacketTimeout && now >= (voiceWarmUntil.get(id) || 0)) {
       setBackupSubscription(id, true);
       updateVoiceRoute(id);
     }
@@ -823,11 +891,12 @@ function updateVoiceStatus() {
   const roomCount = expected.filter(({id}) => {
     const connection = roomScreenConnection(id);
     const audio = voiceElement(id);
-    return audio && connection && roomScreenLinks.get(connection)?.voicePlayable && !backupPlaying(id) && !audio.paused && !audio.muted;
+    return audio && connection && roomScreenLinks.get(connection)?.voicePlayable &&
+      voicePacketsFlowing(id) && !backupPlaying(id) && !audio.paused && !audio.muted;
   }).length;
   const directCount = expected.filter(({id}) => {
     const audio = voiceElement(id);
-    return !backupPlaying(id) && directVoiceReady(id) && !audio.paused && !audio.muted;
+    return !backupPlaying(id) && voicePacketsFlowing(id) && !audio.paused && !audio.muted;
   }).length;
   const backupInUse = voiceMode || voicePreferBackup || !!voiceBackup.size || voiceSending;
   const directBlocked = expected.some(({id}) => {
